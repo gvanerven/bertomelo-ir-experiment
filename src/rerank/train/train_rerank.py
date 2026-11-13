@@ -108,6 +108,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max_length", type=int, default=8192)
 
     # Optimization
+    parser.add_argument("--train_output_dir", type=str, default="./output/train-modernbert-rerank-ptbr")
     parser.add_argument("--output_dir", type=str, default="./output/modernbert-rerank-ptbr")
     parser.add_argument("--num_train_epochs", type=float, default=1.0)
     parser.add_argument(
@@ -333,7 +334,7 @@ def main() -> None:
     early_stopping = EarlyStoppingCallback(early_stopping_patience=4)
 
     training_args = TrainingArguments(
-        output_dir=args.output_dir,
+        output_dir=args.train_output_dir,
         num_train_epochs=args.num_train_epochs,
         max_steps=args.max_steps,
         per_device_train_batch_size=args.per_device_train_batch_size,
