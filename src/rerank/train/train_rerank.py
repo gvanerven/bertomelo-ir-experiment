@@ -123,13 +123,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--learning_rate", type=float, default=5e-4)
     parser.add_argument("--weight_decay", type=float, default=1e-5)
     parser.add_argument("--warmup_steps", type=int, default=1000)
-    parser.add_argument("--gradient_checkpointing", action="store_true")
+    parser.add_argument("--activation_checkpointing", action="store_true")
     parser.add_argument("--fp16", action="store_true")
     parser.add_argument("--bf16", action="store_true")
 
     # Logging / checkpointing
     parser.add_argument("--logging_steps", type=int, default=1000)
-    parser.add_argument("--save_strategy", type=str, default="steps", choices=["no", "steps", "epoch"])
+    parser.add_argument("--save_strategy", type=str, default="steps", choices=["no", "steps", "epoch", "best"])
     parser.add_argument("--save_steps", type=int, default=1000)
     parser.add_argument("--eval_steps", type=int, default=1000)
     parser.add_argument("--save_total_limit", type=int, default=2)
@@ -343,7 +343,7 @@ def main() -> None:
         learning_rate=args.learning_rate,
         weight_decay=args.weight_decay,
         warmup_steps=args.warmup_steps,
-        gradient_checkpointing=args.gradient_checkpointing,
+        activation_checkpointing=args.activation_checkpointing,
         fp16=args.fp16,
         bf16=args.bf16,
         logging_steps=args.logging_steps,
@@ -358,6 +358,7 @@ def main() -> None:
         push_to_hub=args.push_to_hub,
         hub_model_id=args.hub_model_id,
         load_best_model_at_end=True,
+        processing_class=tokenizer,
         report_to="tensorboard",
         #report_to=["tensorboard", "mlflow"],
     )

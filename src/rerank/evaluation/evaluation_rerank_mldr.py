@@ -6,6 +6,7 @@ import torch
 from math import ceil
 import logging
 import json
+import time
 
 import sys
 sys.path.append("../")
@@ -49,18 +50,17 @@ def get_results_dict(qrels_dict, tb_queries, tb_passages, max_results=10):
                 print(f"Query {k} not found in results_dict: {e}")
     return results_dict, query_documents
 
-def main(run_bm25_eval=False, query_leng_interval_idx=None, fert_leng_text_aprox=1, max_results=10):
-    intervals = [(0, 512), (512, 1024), (1024, 2048), (2048, 4096), (4096, 100_000)]
+def main(run_bm25_eval=False, query_leng_interval_idx=None, fert_leng_text_aprox=1.5, max_results=10):
+    intervals = [(0, 1024), (1024, 2048), (2048, 4096), (4096, 50000)]
     logger.info("Starting evaluation of reranking model on MLDR dataset...")
-    model_id = "cnmoro/Tucano160m-Reranker-EnPt"
+    model_id = "unb-labia/NorBERTo-base-rerank-eval-500k"
     logger.info(f"Loading model and tokenizer with model id: {model_id}...")
     model = AutoModelForSequenceClassification.from_pretrained(
             model_id,
-            num_labels=2
+            num_labels=1
         )
     tokenizer = AutoTokenizer.from_pretrained(model_id)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    max_length = 2048
 
     logger.info("Connecting to LanceDB...")
     db = lancedb.connect("../../../data/lancedb_mldr")
@@ -73,6 +73,7 @@ def main(run_bm25_eval=False, query_leng_interval_idx=None, fert_leng_text_aprox
     if query_leng_interval_idx != None and query_leng_interval_idx >= 0 and query_leng_interval_idx < len(intervals):
         query_leng_interval_idx_text = f"{intervals[query_leng_interval_idx][0]}-{intervals[query_leng_interval_idx][1]}"
         qrels = tb_qrels.search().where(f"par_qtd_word_size > {ceil(abs(intervals[query_leng_interval_idx][0]/fert_leng_text_aprox))} and par_qtd_word_size <= {ceil(abs(intervals[query_leng_interval_idx][1]/fert_leng_text_aprox))}").to_pandas()
+        #qrels = tb_qrels.search().where(f"par_qtd_word_size <= {ceil(abs(intervals[query_leng_interval_idx][1]/fert_leng_text_aprox))}").to_pandas()
     else:
         query_leng_interval_idx_text = 'ALL_Dataset'
         qrels = tb_qrels.search().to_pandas()
@@ -81,7 +82,7 @@ def main(run_bm25_eval=False, query_leng_interval_idx=None, fert_leng_text_aprox
     # QRELs define the relevance of a passage to a query
     qrels_dict = query_pandas_dict(qrels, "query_id", "passage_id", "score")
     qrels_dataset = Qrels(qrels_dict)
-    qrels_dataset.save(f"../../../data/evals/qresls_mldr_size{query_leng_interval_idx_text}_at{max_results}.json")
+    qrels_dataset.save(f"../../../data/evals/qresls_mldr_size{query_leng_interval_idx_text}_max{max_results}.json")
     logger.info(f"Qrels loaded. Number of rows: {len(qrels)}")
 
     logger.info("Retrieving results bm25...")
@@ -92,13 +93,13 @@ def main(run_bm25_eval=False, query_leng_interval_idx=None, fert_leng_text_aprox
     # Avaliação de um modelo de recuperação de informação (BM25) usando a biblioteca ranx
     if run_bm25_eval:
         bm25_dataset = Run(results_dict, name="bm25")
-        bm25_dataset.save(f"../../../data/evals/bm25_mldr_run_size{query_leng_interval_idx_text}_at{max_results}.json")
+        bm25_dataset.save(f"../../../data/evals/bm25_mldr_run_size{query_leng_interval_idx_text}_max{max_results}.json")
         # -------------------------------------------------------------
         # Avaliação BM25
         # -------------------------------------------------------------
-        metrics = ["ndcg@20", "map@20", "mrr@20", "recall@20", "hit_rate@20"]
+        metrics = ["ndcg@10", "map@10", "mrr@10", "recall@10", "hit_rate@10"]
         scores = evaluate(qrels_dataset, bm25_dataset, metrics, make_comparable=True)
-        with open(f"../../../data/evals/bm25_mldr_scores_size{query_leng_interval_idx_text}_at{max_results}.json", "w") as f:
+        with open(f"../../../data/evals/bm25_mldr_scores_size{query_leng_interval_idx_text}_max{max_results}.json", "w") as f:
             json.dump(scores, f, indent=4)
         
         print(f"Métricas BM25: size {query_leng_interval_idx_text} at {max_results}")
@@ -109,18 +110,21 @@ def main(run_bm25_eval=False, query_leng_interval_idx=None, fert_leng_text_aprox
 
     result_reranked = {}
     for query_id, (query, documents, doc_ids) in query_documents.items():
-        print(f"Reranking query: {query_id}")
-        ranked_results = rank(query, documents, tokenizer, model, device, normalize_scores=True)
+        logger.info(f"Reranking query: {query_id}")
+        start = time.time()
+        ranked_results = rank(query, documents, tokenizer, model, device)
+        end = time.time()
+        logger.info(f"Total runtime of rerank: {end - start} seconds")
         scores_docid = []
         for i in range(len(ranked_results)):
             scores_docid.append((doc_ids[i], ranked_results[i][1]))
         sorted_scores_docid = sorted(scores_docid, key=lambda x: x[1], reverse=True)
         result_reranked[query_id] = {x[0]: x[1] for x in sorted_scores_docid}
     reranked_results_dataset = Run(result_reranked, name=f"reranked_{model_id.split('/')[-1]}")
-    reranked_results_dataset.save(f"../../../data/evals/{model_id.split('/')[-1]}_mldr_run_size{query_leng_interval_idx_text}_at{max_results}.json")
+    reranked_results_dataset.save(f"../../../data/evals/{model_id.split('/')[-1]}_mldr_run_size{query_leng_interval_idx_text}_max{max_results}.json")
     metrics = ["ndcg@10", "map@10", "mrr@10", "recall@10", "hit_rate@10"]
     scores = evaluate(qrels_dataset, reranked_results_dataset, metrics, make_comparable=True)
-    with open(f"../../../data/evals/{model_id.split('/')[-1]}_mldr_scores_size{query_leng_interval_idx_text}_at{max_results}.json", "w") as f:
+    with open(f"../../../data/evals/{model_id.split('/')[-1]}_mldr_scores_size{query_leng_interval_idx_text}_max{max_results}.json", "w") as f:
         json.dump(scores, f, indent=4)
 
 
@@ -131,4 +135,15 @@ def main(run_bm25_eval=False, query_leng_interval_idx=None, fert_leng_text_aprox
     return scores
 
 if __name__ == "__main__":
-    main(run_bm25_eval=True, query_leng_interval_idx=4, max_results=10)
+    for i in range(0, 5):
+        main(run_bm25_eval=False, query_leng_interval_idx=i, fert_leng_text_aprox=1, max_results=100)
+
+
+#Calculating Tokenizer Fertility...
+#Fertility Report
+#Average Fertility: 1.5479
+#Max Fertility:     3.6000
+#Dataset({
+#    features: ['n_subwords', 'n_words', 'fertility'],
+#    num_rows: 1845
+#}) BERTomelo
