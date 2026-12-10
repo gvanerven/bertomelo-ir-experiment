@@ -53,7 +53,7 @@ def get_results_dict(qrels_dict, tb_queries, tb_passages, max_results=10):
 def main(run_bm25_eval=False, query_leng_interval_idx=None, fert_leng_text_aprox=1.5, max_results=10):
     intervals = [(0, 1024), (1024, 2048), (2048, 4096), (4096, 50000)]
     logger.info("Starting evaluation of reranking model on MLDR dataset...")
-    model_id = "unb-labia/NorBERTo-base-rerank-eval-500k"
+    model_id = "unb-labia/BERTomelo-ModernBERT-Large-8k-rerank-eval-500k"
     logger.info(f"Loading model and tokenizer with model id: {model_id}...")
     model = AutoModelForSequenceClassification.from_pretrained(
             model_id,
